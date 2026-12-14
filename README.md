@@ -13,7 +13,7 @@
 
 | 功能 | App 写入的 JSON 示例 | ESP32 侧应执行的动作 |
 |---|---|---|
-| 灯开关 | `{"cmd":"light","state":true,"id":1}`；关灯将 `state` 设为 `false` | 已实现：舵机从待机角度转到对应按压角，停留后回到待机角。`true` 使用 ON 按压角，`false` 使用 OFF 按压角。 |
+| 灯开关 | `{"cmd":"light","state":true,"id":1}`；关灯将 `state` 设为 `false` | 已实现：`true` 转到开灯角并持续保持，`false` 转到关灯角并持续保持；不会自动复位。 |
 | 房间舵机 | `{"cmd":"servo","angle":90,"id":2}`；关闭位示例为 `angle:0` | 已实现：直接转到 0–180° 指定角度，用于舵机单独调试。 |
 | 空调电源 | `{"cmd":"ac","action":"power","state":true,"id":3}` | 发送空调红外开/关码。 |
 | 空调温度 | `{"cmd":"ac","action":"temperature","value":24,"id":4}` | 发送摄氏温度设置码。 |
@@ -41,18 +41,17 @@
 参数位于同目录的 `light_servo_config.h`：
 
 - `LIGHT_SERVO_PIN`：信号脚，默认 GPIO4。
-- `LIGHT_SERVO_REST_ANGLE`：机械臂待机位置，默认 90°。
-- `LIGHT_SERVO_ON_PRESS_ANGLE`：开灯按压角，默认 70°。
-- `LIGHT_SERVO_OFF_PRESS_ANGLE`：关灯按压角，默认 110°。
-- `LIGHT_SWITCH_PRESS_MS`：按压保持时间，默认 250 ms。
-- `LIGHT_SERVO_SETTLE_MS`：回位后等待时间，默认 250 ms。
+- `LIGHT_SERVO_INITIAL_ANGLE`：上电初始化位置，默认 90°。
+- `LIGHT_SERVO_ON_ANGLE`：开灯后持续保持的位置，默认 70°。
+- `LIGHT_SERVO_OFF_ANGLE`：关灯后持续保持的位置，默认 110°。
+- `LIGHT_SERVO_SETTLE_MS`：舵机转到目标角后等待执行完成的时间，默认 500 ms；等待后仍保持目标角。
 - `LIGHT_SERVO_MIN_PULSE_US` / `LIGHT_SERVO_MAX_PULSE_US`：PWM 脉宽范围，默认 500–2500 μs；只有在核实舵机规格后再调整。
 
-角度是按舵机安装方向给出的初始示例，必须在实际装置上校准。先断开开关机构或让舵机臂悬空，使用 `servo.angle` 指令以小步幅找到无碰撞待机位置；再逐步调整 ON/OFF 按压角，每次只改几度并观察行程。若两个动作方向与实际开/关相反，可交换 `LIGHT_SERVO_ON_PRESS_ANGLE` 与 `LIGHT_SERVO_OFF_PRESS_ANGLE`。不要让舵机堵转或强压开关。
+角度是按舵机安装方向给出的初始示例，必须在实际装置上校准。先让舵机臂与开关脱开，使用 `servo.angle` 指令以小步幅校准两个稳定端点；再将 ON/OFF 角分别调到对应开关状态，每次只改几度并观察行程。若两个动作方向与实际开/关相反，可交换 `LIGHT_SERVO_ON_ANGLE` 与 `LIGHT_SERVO_OFF_ANGLE`。不要让舵机堵转或强压开关。
 
 ### App 到 ESP 的灯控信号
 
-开灯：`{"cmd":"light","state":true,"id":1}`；关灯：`{"cmd":"light","state":false,"id":2}`。ESP 成功解析后分别执行 ON/OFF 按压角，再回到待机角，并通过 Response 特征返回带 `ok`、`cmd`、`state` 和原 `id` 的 JSON。单独校准角度可写入 `{"cmd":"servo","angle":90,"id":3}`（角度范围 0–180）。
+开灯：`{"cmd":"light","state":true,"id":1}`；关灯：`{"cmd":"light","state":false,"id":2}`。ESP 成功解析后转到对应 ON/OFF 角并持续保持，不回到初始化角；通过 Response 特征返回带 `ok`、`cmd`、`state` 和原 `id` 的 JSON。单独校准角度可写入 `{"cmd":"servo","angle":90,"id":3}`（角度范围 0–180）。
 
 ## 安装软件与库
 

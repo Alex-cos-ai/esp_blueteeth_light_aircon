@@ -68,15 +68,13 @@ static bool moveServoTo(int angle) {
   return true;
 }
 
-static bool pressLightSwitch(bool turnOn) {
+static bool setLightPosition(bool turnOn) {
   if (!g_lightServoReady) return false;
-  const int pressAngle = turnOn ? LIGHT_SERVO_ON_PRESS_ANGLE : LIGHT_SERVO_OFF_PRESS_ANGLE;
-  g_lightServo.write(pressAngle);
-  delay(LIGHT_SWITCH_PRESS_MS);
-  g_lightServo.write(LIGHT_SERVO_REST_ANGLE);
+  const int targetAngle = turnOn ? LIGHT_SERVO_ON_ANGLE : LIGHT_SERVO_OFF_ANGLE;
+  g_lightServo.write(targetAngle);
   delay(LIGHT_SERVO_SETTLE_MS);
-  Serial.printf("Light switch %s: pressed angle %d, returned to rest angle %d\n",
-                turnOn ? "ON" : "OFF", pressAngle, LIGHT_SERVO_REST_ANGLE);
+  Serial.printf("Light switch %s: servo holding angle %d\n",
+                turnOn ? "ON" : "OFF", targetAngle);
   return true;
 }
 
@@ -120,7 +118,7 @@ static void handleCommand(const char* json, size_t length) {
       response["error"] = "light_state_must_be_boolean";
     } else {
       const bool turnOn = doc["state"].as<bool>();
-      response["ok"] = pressLightSwitch(turnOn);
+      response["ok"] = setLightPosition(turnOn);
       response["state"] = turnOn;
       if (!response["ok"].as<bool>()) response["error"] = "servo_not_ready";
     }
@@ -154,11 +152,11 @@ void setup() {
   g_lightServo.attach(LIGHT_SERVO_PIN, LIGHT_SERVO_MIN_PULSE_US, LIGHT_SERVO_MAX_PULSE_US);
   g_lightServoReady = g_lightServo.attached();
   if (g_lightServoReady) {
-    g_lightServo.write(LIGHT_SERVO_REST_ANGLE);
+    g_lightServo.write(LIGHT_SERVO_INITIAL_ANGLE);
     delay(500);
-    Serial.printf("Light servo ready on GPIO%d; rest=%d, ON press=%d, OFF press=%d\n",
-                  LIGHT_SERVO_PIN, LIGHT_SERVO_REST_ANGLE,
-                  LIGHT_SERVO_ON_PRESS_ANGLE, LIGHT_SERVO_OFF_PRESS_ANGLE);
+    Serial.printf("Light servo ready on GPIO%d; initial=%d, ON=%d, OFF=%d\n",
+                  LIGHT_SERVO_PIN, LIGHT_SERVO_INITIAL_ANGLE,
+                  LIGHT_SERVO_ON_ANGLE, LIGHT_SERVO_OFF_ANGLE);
   } else {
     Serial.printf("ERROR: servo could not attach to GPIO%d\n", LIGHT_SERVO_PIN);
   }
