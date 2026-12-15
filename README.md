@@ -15,15 +15,16 @@
 |---|---|---|
 | 灯开关 | `{"cmd":"light","state":true,"id":1}`；关灯将 `state` 设为 `false` | 已实现：`true` 转到开灯角并持续保持，`false` 转到关灯角并持续保持；不会自动复位。 |
 | 房间舵机 | `{"cmd":"servo","angle":90,"id":2}`；关闭位示例为 `angle:0` | 已实现：直接转到 0–180° 指定角度，用于舵机单独调试。 |
-| 空调电源 | `{"cmd":"ac","action":"power","state":true,"id":3}` | 发送空调红外开/关码。 |
-| 空调温度 | `{"cmd":"ac","action":"temperature","value":24,"id":4}` | 发送摄氏温度设置码。 |
-| 空调模式 | `{"cmd":"ac","action":"mode","value":"cool","id":5}` | `auto`、`cool`、`heat`、`dry`、`fan`。 |
-| 空调风速 | `{"cmd":"ac","action":"fan","value":"medium","id":6}` | `auto`、`low`、`medium`、`high`。 |
-| 空调摆风 | `{"cmd":"ac","action":"swing","value":"vertical","id":7}` | `fixed`、`vertical`、`horizontal`、`both`。 |
-| 空调睡眠 | `{"cmd":"ac","action":"sleep","state":true,"id":8}` | 按空调红外协议处理睡眠开关。 |
+| 空调品牌 | `{"cmd":"ac","action":"brand","value":"gree","id":3}` | 选择通用 GREE 编码器；当前其它品牌返回不支持。 |
+| 空调电源 | `{"cmd":"ac","action":"power","state":true,"id":4}` | 发送华为遥控实测的 GREE 制冷 26°C 开机/关机状态帧。 |
+| 空调温度 | `{"cmd":"ac","action":"temperature","value":24,"id":5}` | 更新 16–30°C 设定温度并发送完整状态帧。 |
+| 空调模式 | `{"cmd":"ac","action":"mode","value":"cool","id":6}` | `auto`、`cool`、`heat`、`dry`、`fan`，更新后发送完整状态帧。 |
+| 空调风速 | `{"cmd":"ac","action":"fan","value":"medium","id":7}` | `auto`、`low`、`medium`、`high`，更新后发送完整状态帧。 |
+| 空调摆风 | `{"cmd":"ac","action":"swing","value":"vertical","id":8}` | `fixed`、`vertical`、`horizontal`、`both`，更新后发送完整状态帧。 |
+| 空调睡眠 | `{"cmd":"ac","action":"sleep","state":true,"id":9}` | 更新睡眠状态并发送完整状态帧。 |
 | 空调定时 | 到时 App 发送 `{"cmd":"ac","action":"power","state":false,"id":...}` | 目前由手机本地计时；设置定时本身不发指令，到期才发送关机命令。 |
 
-示例 `id` 仅供说明，实际值由 App 递增生成。当前固件已实现 `ping`、舵机直接定位，以及通过舵机机械按压墙壁开关的 `light.state`。空调相关 JSON 暂只返回 `hardware_action_not_implemented`；需要另接红外发射器并补充对应空调协议后才能控制空调。
+示例 `id` 仅供说明，实际值由 App 递增生成。固件已实现 `ping`、舵机直接定位、通过舵机机械按压墙壁开关的 `light.state`，以及基于 IRremoteESP8266 的 GREE 空调状态编码与发送。每次空调属性更新都会发送完整状态帧，并重复一次（总计两帧）；此发送次数以实测可正常开关的电源命令为依据，温度、模式、风速、摆风和睡眠也沿用相同发送方式。GREE 电源命令使用华为遥控器采集的制冷 26°C 开机帧 `0x1000400050200A29` 和关机帧 `0x9000400050200A21`。其它品牌暂不发送红外。
 
 ## 墙壁灯舵机模块（与 BLE 通讯模块并列）
 
@@ -32,6 +33,8 @@
 ### 接线与供电
 
 - 舵机信号线接 ESP32-C3 **GPIO4**（PWM）。
+- 红外发射模块的 `IN` / `SIG` 信号线接 ESP32-C3 **GPIO5**（`ir_config.h` 中的 `IR_TRANSMIT_PIN`）。GPIO5 与舵机 GPIO4 分开使用。
+- 红外模块与 ESP32-C3 必须共地；模块电源按其规格接 3.3V 或 5V。裸红外 LED 不要直接由 GPIO 驱动，应使用三极管/MOSFET 驱动电路和限流电阻。
 - 舵机电源正负极接符合舵机规格的独立电源；舵机电源地必须与 ESP32-C3 GND 共地。不要从 ESP32 的 3.3V 引脚给舵机供电。
 - 机械臂只接触并按压墙壁开关的绝缘操作面，不接触墙内市电接线端子。先断开灯具电源再安装/调试机械结构。
 - 固件启动后舵机先移动到待机角度。确认机械臂不会持续顶住开关，也不会撞到舵机自身限位。
@@ -41,9 +44,9 @@
 参数位于同目录的 `light_servo_config.h`：
 
 - `LIGHT_SERVO_PIN`：信号脚，默认 GPIO4。
-- `LIGHT_SERVO_INITIAL_ANGLE`：上电初始化位置，默认 90°。
-- `LIGHT_SERVO_ON_ANGLE`：开灯后持续保持的位置，默认 70°。
-- `LIGHT_SERVO_OFF_ANGLE`：关灯后持续保持的位置，默认 110°。
+- `LIGHT_SERVO_INITIAL_ANGLE`：上电初始化位置，当前设置为 75°。
+- `LIGHT_SERVO_ON_ANGLE`：开灯后持续保持的位置，当前设置为 30°。
+- `LIGHT_SERVO_OFF_ANGLE`：关灯后持续保持的位置，当前设置为 115°。
 - `LIGHT_SERVO_SETTLE_MS`：舵机转到目标角后等待执行完成的时间，默认 500 ms；等待后仍保持目标角。
 - `LIGHT_SERVO_MIN_PULSE_US` / `LIGHT_SERVO_MAX_PULSE_US`：PWM 脉宽范围，默认 500–2500 μs；只有在核实舵机规格后再调整。
 
@@ -53,16 +56,31 @@
 
 开灯：`{"cmd":"light","state":true,"id":1}`；关灯：`{"cmd":"light","state":false,"id":2}`。ESP 成功解析后转到对应 ON/OFF 角并持续保持，不回到初始化角；通过 Response 特征返回带 `ok`、`cmd`、`state` 和原 `id` 的 JSON。单独校准角度可写入 `{"cmd":"servo","angle":90,"id":3}`（角度范围 0–180）。
 
+## GREE 红外按键与 BLE JSON 对应
+
+下面的 JSON 都由 ESP 构造完整 GREE 状态帧，并按已确认的方式发送两帧（`send(1)` 表示原帧加一次重复帧）。温度范围为 16–30°C；同一制冷状态下，温度字段按 `温度 - 16` 编码，校验位由库重新计算。26°C 开机帧已实测；用户提供的 27°C、28°C、29°C RAW 可用来核对温度字段。不同模式、风速、睡眠和摆风会改变其它状态位，不能把整帧温度码表套用到这些状态上。
+
+| App 操作 | BLE 写入 JSON | 协议处理 |
+|---|---|---|
+| 设置温度 | `{"cmd":"ac","action":"temperature","value":29,"id":1}` | 16–30°C，按当前 GREE 状态重算校验后发送 |
+| 模式：自动/制冷/制热/除湿/送风 | `{"cmd":"ac","action":"mode","value":"cool","id":2}` | `auto`、`cool`、`heat`、`dry`、`fan` |
+| 风速：自动/低/中/高 | `{"cmd":"ac","action":"fan","value":"auto","id":3}` | 也可传协议档位数字字符串 `"0"`–`"3"`；GREE 协议只有自动加三档手动风速 |
+| 睡眠开启/取消 | `{"cmd":"ac","action":"sleep","state":true,"id":4}` | `true` 开启，对应睡眠 RAW；`false` 取消睡眠 |
+| 上下摆风 | `{"cmd":"ac","action":"swing","value":"up_down","id":5}` | 也兼容 `vertical`；`fixed` 关闭自动摆风 |
+| 左右摆风 | `{"cmd":"ac","action":"swing","value":"left_right","id":6}` | 也兼容 `horizontal` |
+
+用户采集的“风速 2/3/4/5/自动”按键 RAW 用于实际状态比对；协议实现可表达的风速为自动、低、中、高四个值，因此 App 应发 `auto`、`low`、`medium`、`high` 或 `"0"`–`"3"`。不要把遥控器上的档位编号 2–5 直接当作四个不同的 GREE 协议档位。
+
 ## 安装软件与库
 
 1. 安装 Arduino IDE 2.x。
 2. 在 Arduino IDE 的 **Preferences / Settings → Additional Boards Manager URLs** 添加 Espressif 官方稳定版索引：
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 3. 打开 **Boards Manager**，安装 **esp32 by Espressif Systems**。
-4. 打开 **Library Manager**，安装 **NimBLE-Arduino 2.6.0**（作者 h2zero）和 **ArduinoJson 7.x**（作者 Benoit Blanchon）。
+4. 打开 **Library Manager**，安装 **NimBLE-Arduino 2.6.0**（作者 h2zero）、**ArduinoJson 7.x**（作者 Benoit Blanchon）、**ESP32Servo** 和 **IRremoteESP8266**（作者 crankyoldgit）。
 5. 将整个 `esp32_c3_ble_gatt` 文件夹复制到 Arduino sketchbook 的 `esp32_c3_ble_gatt/` 目录，确认 `.ino` 与 `ble_config.h` 在同一目录。
 
-ESP32 Arduino Core 使用 Boards Manager 的稳定版；截至 2026-12-13，NimBLE-Arduino 最新发布版为 2.6.0。本代码使用 NimBLE-Arduino 2.x 的回调接口和 ArduinoJson 7 的 `JsonDocument` 接口。
+ESP32 Arduino Core 使用 Boards Manager 的稳定版。本代码使用 NimBLE-Arduino 2.x 的回调接口、ArduinoJson 7 的 `JsonDocument` 接口，以及 IRremoteESP8266 的 `IRGreeAC` 状态编码器。GREE 协议变体当前设为 `YBOFB`，依据华为遥控器采集的完整状态帧选择。电源开关固定使用实测的制冷 26°C 开/关状态帧；温度、模式和风速命令继续通过状态编码器构造状态后发送。请用实际空调验证效果。可在 `ir_config.h` 修改 `IR_GREE_REMOTE_MODEL`.
 
 ## 烧录步骤
 

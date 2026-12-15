@@ -5,9 +5,9 @@
 
 // Calibrate the servo positions for the physical switch and mounting.
 // Each light command moves to its target and keeps holding that angle.
-#define LIGHT_SERVO_INITIAL_ANGLE 90
-#define LIGHT_SERVO_ON_ANGLE      70
-#define LIGHT_SERVO_OFF_ANGLE    110
+#define LIGHT_SERVO_INITIAL_ANGLE 75
+#define LIGHT_SERVO_ON_ANGLE      30
+#define LIGHT_SERVO_OFF_ANGLE    115
 
 // Standard hobby servo pulse range. Adjust pulse limits only if required by
 // the servo datasheet; narrow them if the servo hits its mechanical stops.

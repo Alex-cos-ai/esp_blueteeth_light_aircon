@@ -2,12 +2,17 @@
 #include <NimBLEDevice.h>
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
+#include <IRremoteESP8266.h>
+#include <ir_Gree.h>
 #include "ble_config.h"
 #include "light_servo_config.h"
+#include "ir_config.h"
 
 static constexpr size_t MAX_COMMAND_BYTES = 240;
 static NimBLECharacteristic* g_responseCharacteristic = nullptr;
 static Servo g_lightServo;
+static IRGreeAC g_greeAc(IR_TRANSMIT_PIN, IR_GREE_REMOTE_MODEL);
+static bool g_acBrandGree = true;
 static bool g_lightServoReady = false;
 static volatile bool g_connected = false;
 static portMUX_TYPE g_rxMux = portMUX_INITIALIZER_UNLOCKED;
@@ -82,6 +87,142 @@ static void addRequestId(JsonDocument& response, JsonDocument& request) {
   if (request["id"].is<int>()) response["id"] = request["id"].as<int>();
 }
 
+static bool sendGreeState(JsonDocument& response, const char* action) {
+  if (!g_acBrandGree) {
+    response["ok"] = false;
+    response["error"] = "unsupported_ac_brand";
+    return false;
+  }
+  // Power was verified against the AC using two consecutive GREE frames.
+  // Send every state update with the same repeat count for consistent
+  // reception across power, temperature, mode, fan, swing, and sleep.
+  g_greeAc.send(1);
+  response["ok"] = true;
+  response["brand"] = "gree";
+  response["action"] = action;
+  Serial.printf("Sent GREE IR state on GPIO%d: %s\n", IR_TRANSMIT_PIN,
+                g_greeAc.toString().c_str());
+  return true;
+}
+
+static void handleAcCommand(JsonDocument& request, JsonDocument& response) {
+  const char* action = request["action"] | "";
+  if (strcmp(action, "brand") == 0) {
+    const char* brand = request["value"] | "";
+    if (strcmp(brand, "gree") != 0) {
+      g_acBrandGree = false;
+      response["ok"] = false;
+      response["error"] = "unsupported_ac_brand";
+      response["brand"] = brand;
+      return;
+    }
+    g_acBrandGree = true;
+    response["ok"] = true;
+    response["brand"] = "gree";
+    return;
+  }
+
+  if (!g_acBrandGree) {
+    response["ok"] = false;
+    response["error"] = "unsupported_ac_brand";
+    return;
+  }
+
+  if (strcmp(action, "power") == 0) {
+    if (!request["state"].is<bool>()) {
+      response["ok"] = false;
+      response["error"] = "ac_power_state_must_be_boolean";
+      return;
+    }
+    const bool on = request["state"].as<bool>();
+    // Replay the verified Huawei remote state so the power command matches
+    // this GREE unit. Both captures use cooling mode at 26 C.
+    g_greeAc.setRaw(on ? GREE_COOL_26C_POWER_ON : GREE_COOL_26C_POWER_OFF);
+    response["state"] = on;
+    response["temperature"] = 26;
+    response["mode"] = "cool";
+    sendGreeState(response, action);
+  } else if (strcmp(action, "temperature") == 0) {
+    if (!request["value"].is<int>()) {
+      response["ok"] = false;
+      response["error"] = "ac_temperature_must_be_integer";
+      return;
+    }
+    const int temperature = request["value"].as<int>();
+    if (temperature < kGreeMinTempC || temperature > kGreeMaxTempC) {
+      response["ok"] = false;
+      response["error"] = "ac_temperature_out_of_range";
+      return;
+    }
+    g_greeAc.setTemp(temperature);
+    response["value"] = temperature;
+    sendGreeState(response, action);
+  } else if (strcmp(action, "mode") == 0) {
+    const char* mode = request["value"] | "";
+    if (strcmp(mode, "auto") == 0) g_greeAc.setMode(kGreeAuto);
+    else if (strcmp(mode, "cool") == 0) g_greeAc.setMode(kGreeCool);
+    else if (strcmp(mode, "heat") == 0) g_greeAc.setMode(kGreeHeat);
+    else if (strcmp(mode, "dry") == 0) g_greeAc.setMode(kGreeDry);
+    else if (strcmp(mode, "fan") == 0) g_greeAc.setMode(kGreeFan);
+    else {
+      response["ok"] = false;
+      response["error"] = "unsupported_ac_mode";
+      return;
+    }
+    response["value"] = mode;
+    sendGreeState(response, action);
+  } else if (strcmp(action, "fan") == 0) {
+    const char* fan = request["value"] | "";
+    // GREE's wire protocol has four values: Auto and three manual speeds.
+    // Accept numeric protocol values as well as readable names from the App.
+    if (strcmp(fan, "auto") == 0 || strcmp(fan, "0") == 0) {
+      g_greeAc.setFan(kGreeFanAuto);
+    } else if (strcmp(fan, "low") == 0 || strcmp(fan, "1") == 0) {
+      g_greeAc.setFan(kGreeFanMin);
+    } else if (strcmp(fan, "medium") == 0 || strcmp(fan, "2") == 0) {
+      g_greeAc.setFan(kGreeFanMed);
+    } else if (strcmp(fan, "high") == 0 || strcmp(fan, "3") == 0) {
+      g_greeAc.setFan(kGreeFanMax);
+    } else {
+      response["ok"] = false;
+      response["error"] = "unsupported_ac_fan_speed";
+      return;
+    }
+    response["value"] = fan;
+    sendGreeState(response, action);
+  } else if (strcmp(action, "swing") == 0) {
+    const char* swing = request["value"] | "";
+    const bool vertical = strcmp(swing, "vertical") == 0 ||
+                          strcmp(swing, "up_down") == 0 ||
+                          strcmp(swing, "both") == 0;
+    const bool horizontal = strcmp(swing, "horizontal") == 0 ||
+                            strcmp(swing, "left_right") == 0 ||
+                            strcmp(swing, "both") == 0;
+    if (!vertical && !horizontal && strcmp(swing, "fixed") != 0) {
+      response["ok"] = false;
+      response["error"] = "unsupported_ac_swing";
+      return;
+    }
+    g_greeAc.setSwingVertical(vertical, vertical ? kGreeSwingAuto : kGreeSwingLastPos);
+    g_greeAc.setSwingHorizontal(horizontal ? kGreeSwingHAuto : kGreeSwingHOff);
+    response["value"] = swing;
+    sendGreeState(response, action);
+  } else if (strcmp(action, "sleep") == 0) {
+    if (!request["state"].is<bool>()) {
+      response["ok"] = false;
+      response["error"] = "ac_sleep_state_must_be_boolean";
+      return;
+    }
+    const bool enabled = request["state"].as<bool>();
+    g_greeAc.setSleep(enabled);
+    response["state"] = enabled;
+    sendGreeState(response, action);
+  } else {
+    response["ok"] = false;
+    response["error"] = "unsupported_ac_action";
+  }
+}
+
 static void handleCommand(const char* json, size_t length) {
   JsonDocument doc;
   const DeserializationError error = deserializeJson(doc, json, length);
@@ -132,13 +273,13 @@ static void handleCommand(const char* json, size_t length) {
       response["angle"] = angle;
       if (!response["ok"].as<bool>()) response["error"] = "servo_not_ready_or_angle_out_of_range";
     }
+  } else if (strcmp(command, "ac") == 0) {
+    handleAcCommand(doc, response);
   } else if (strcmp(command, "ping") == 0) {
     response["ok"] = true;
   } else {
-    // AC JSON is accepted by the App, but this sketch does not yet contain
-    // an IR transmitter or the AC protocol codes needed to execute it.
     response["ok"] = false;
-    response["error"] = "hardware_action_not_implemented";
+    response["error"] = "unsupported_command";
   }
   sendJson(response);
 }
@@ -147,6 +288,16 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println("Starting ESP32-C3 BLE GATT JSON device");
+
+  g_greeAc.begin();
+  g_greeAc.setPower(false);
+  g_greeAc.setMode(kGreeCool);
+  g_greeAc.setTemp(24);
+  g_greeAc.setFan(kGreeFanAuto);
+  g_greeAc.setSwingVertical(false, kGreeSwingLastPos);
+  g_greeAc.setSwingHorizontal(kGreeSwingHOff);
+  g_greeAc.setSleep(false);
+  Serial.printf("GREE IR transmitter ready on GPIO%d (model YBOFB)\n", IR_TRANSMIT_PIN);
 
   g_lightServo.setPeriodHertz(50);
   g_lightServo.attach(LIGHT_SERVO_PIN, LIGHT_SERVO_MIN_PULSE_US, LIGHT_SERVO_MAX_PULSE_US);
